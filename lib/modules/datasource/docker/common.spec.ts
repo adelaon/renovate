@@ -384,6 +384,40 @@ describe('modules/datasource/docker/common', () => {
       });
     });
 
+    it('does not leak host rule internal fields into the token request', async () => {
+      // `hostRules.find()` returns Renovate-internal fields (e.g.
+      // `internalHostGrant`) alongside credentials. These must not be passed
+      // as HTTP options to the token request, as `got` rejects unknown options
+      // (`Unexpected option: internalHostGrant`) before the request is sent.
+      httpMock
+        .scope('https://quay.io')
+        .get('/v2/', undefined, { badheaders: ['authorization'] })
+        .reply(401, '', {
+          'www-authenticate':
+            'Bearer realm="https://quay.io/v2/auth",service="quay.io",scope="repository:myorg/myrepo:pull"',
+        })
+        .get(
+          '/v2/auth?scope=repository%3Amyorg%2Fmyrepo%3Apull&service=quay.io',
+        )
+        .reply(200, { token: 'some-token' });
+
+      vi.spyOn(hostRules, 'find').mockReturnValue({
+        username: 'some-user',
+        password: 'some-password',
+        internalHostGrant: { implicit: true },
+      });
+
+      const headers = await getAuthHeaders(
+        http,
+        'https://quay.io',
+        'myorg/myrepo',
+      );
+
+      expect(headers).toMatchObject({
+        authorization: 'Bearer some-token',
+      });
+    });
+
     it('use resources URL and resolve scope in www-authenticate header', async () => {
       httpMock
         .scope('https://my.local.registry')
